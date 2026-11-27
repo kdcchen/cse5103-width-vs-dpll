@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.pyc
+
+# LaTeX build artifacts (reports stay out of this code repo)
+*.aux
+*.log
+*.out
+*.synctex.gz
+*.pdf
+*.tex
+
+# Experiment data and logs (keep out by default)
+*.csv
+sweep*.log
+results/
+
+# Editor / OS
+.DS_Store
+Thumbs.db
