@@ -15,6 +15,10 @@ __pycache__/
 sweep*.log
 results/
 
+# MiniSat build artifacts (sources and patches are tracked)
+minisat/build/
+minisat/bin/
+
 # Editor / OS
 .DS_Store
 Thumbs.db
