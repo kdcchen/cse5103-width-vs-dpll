@@ -10,8 +10,12 @@ __pycache__/
 *.pdf
 *.tex
 
-# Experiment data and logs (keep out by default)
+# Experiment data and logs
 *.csv
+# the three result tables behind the figures are tracked
+!results.csv
+!results_ext.csv
+!cdcl_baseline.csv
 sweep*.log
 results/
 

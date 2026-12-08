@@ -78,6 +78,8 @@ def width_w_closure(clauses, n, w, max_added=None):
     added = 0
     worklist = []
     for c in clauses:
+        if width(c) > w:          # HW7: S <- input clauses of width <= w
+            continue
         if is_subsumed(c):
             continue
         subsume_existing(c)
@@ -88,9 +90,8 @@ def width_w_closure(clauses, n, w, max_added=None):
     if 0 in S:
         return dict(refutable=True, size=len(S), added=added, steps=0,
                     seconds=time.perf_counter() - t0)
-
-    steps = 0
     peak = len(S)
+    steps = 0
     while worklist:
         c = worklist.pop()
         steps += 1
@@ -107,8 +108,10 @@ def width_w_closure(clauses, n, w, max_added=None):
                 add(r)
                 worklist.append(r)
                 added += 1
+                if len(S) > peak:
+                    peak = len(S)
                 if r == 0:
-                    return dict(refutable=True, size=len(S), added=added,
+                    return dict(refutable=True, size=peak, added=added,
                                 steps=steps, seconds=time.perf_counter() - t0)
         if len(S) > peak:
             peak = len(S)

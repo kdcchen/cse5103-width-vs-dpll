@@ -74,6 +74,9 @@ def main():
     ap.add_argument("--out", default=None)
     ap.add_argument("--unsat-only", action="store_true",
                     help="keep generating until --instances UNSAT instances")
+    ap.add_argument("--max-tries", type=int, default=2000,
+                    help="generation cap when --unsat-only is used, so a "
+                         "low ratio (nearly all SAT) cannot loop forever")
     args = ap.parse_args()
 
     exe = args.exe or default_exe(args.stock)
@@ -89,24 +92,40 @@ def main():
     writer.writeheader()
 
     kept = tried = 0
-    while (kept < args.instances if args.unsat_only else tried < args.instances):
-        f = random_ksat(args.n, m, 3, rng)
-        tried += 1
-        verdict, secs, stats = run_instance(f, args.n, exe)
-        if args.unsat_only and verdict != "UNSAT":
-            continue
-        kept += 1
-        row = dict(n=args.n, ratio=args.ratio, m=m, inst=tried,
-                   verdict=verdict, seconds="%.4f" % secs)
-        row.update(stats)
-        writer.writerow(row)
-        if out:
-            out.flush()
-        print("n=%d r=%.2f #%d %s decisions=%s %.3fs"
-              % (args.n, args.ratio, tried, verdict,
-                 stats.get("decisions"), secs), file=sys.stderr, flush=True)
+    if args.unsat_only:
+        while kept < args.instances and tried < args.max_tries:
+            f = random_ksat(args.n, m, 3, rng)
+            tried += 1
+            verdict, secs, stats = run_instance(f, args.n, exe)
+            if verdict != "UNSAT":
+                continue
+            _emit(writer, out, args.n, args.ratio, m, tried, verdict, secs, stats)
+            kept += 1
+        if kept < args.instances:
+            print("WARNING: only %d/%d UNSAT after %d tries at n=%d r=%.2f"
+                  % (kept, args.instances, tried, args.n, args.ratio),
+                  file=sys.stderr)
+    else:
+        while tried < args.instances:
+            f = random_ksat(args.n, m, 3, rng)
+            tried += 1
+            verdict, secs, stats = run_instance(f, args.n, exe)
+            _emit(writer, out, args.n, args.ratio, m, tried, verdict, secs, stats)
+            kept += 1
     if out:
         out.close()
+
+
+def _emit(writer, fh, n, ratio, m, inst, verdict, secs, stats):
+    row = dict(n=n, ratio=ratio, m=m, inst=inst,
+               verdict=verdict, seconds="%.4f" % secs)
+    row.update(stats)
+    writer.writerow(row)
+    if fh is not None:
+        fh.flush()
+    print("n=%d r=%.2f #%d %s decisions=%s %.3fs"
+          % (n, ratio, inst, verdict, stats.get("decisions"), secs),
+          file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":
