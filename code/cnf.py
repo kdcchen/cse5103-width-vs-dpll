@@ -4,12 +4,20 @@ Representation: a clause over n variables is a single int bitmask with 2n bits.
   variable v in 1..n  ->  bit 2*(v-1)   = positive literal +v
                           bit 2*(v-1)+1 = negative literal -v
   empty clause = 0
-Assumes n <= 32 (so clauses fit in 64-bit masks); our experiments use n <= 24.
+Masks are Python ints, so any n works; experiments currently go up to n = 36.
 """
 
 import random
 
-EVEN_BITS = 0x5555555555555555  # bits 0,2,4,... = positions of positive literals
+def _even_mask(nbits):
+    """Bitmask selecting bit positions 0, 2, 4, ... below nbits.
+
+    Must be computed per call: a fixed 64-bit constant silently stops
+    detecting tautologies on variables above 32, and the experiments run at
+    n = 36. (4**k - 1) // 3 is binary 0101...01 with k ones.
+    """
+    k = (nbits + 1) // 2 + 1
+    return (4 ** k - 1) // 3
 
 
 def mask_of_clause(lits):
@@ -39,7 +47,9 @@ def width(m):
 
 def is_tautology(m):
     """True iff some variable appears with both signs."""
-    return bool(m & (m >> 1) & EVEN_BITS)
+    if not m:
+        return False
+    return bool(m & (m >> 1) & _even_mask(m.bit_length()))
 
 
 def resolve(c, d, v):

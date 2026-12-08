@@ -62,3 +62,14 @@ while checked < 10:
           % (r["nodes"], r["ref_size"], r["ref_width"], ws["refutable"]))
     assert r["ref_width"] >= 0 and r["ref_size"] >= 1
 print("OK")
+
+# 4. tautology detection must work above variable 32: masks are arbitrary
+#    precision ints, and the experiments run at n = 36. A fixed 64-bit
+#    even-bit constant silently stopped detecting tautologies there.
+from cnf import is_tautology
+for v in (1, 31, 32, 33, 34, 36, 40, 100):
+    assert is_tautology(mask_of_clause([v, -v])), v
+    assert not is_tautology(mask_of_clause([v])), v
+    assert not is_tautology(mask_of_clause([v, v + 1])), v
+    assert not is_tautology(mask_of_clause([-v, -(v + 1)])), v
+print("tautology checks above variable 32 OK")
