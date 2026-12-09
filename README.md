@@ -46,7 +46,7 @@ python verify_verdicts.py --instances 5
 python run_cdcl_baseline.py --ns 24,28,32,36 --out cdcl_baseline.csv
 
 # 3. figures and summary tables
-python make_figures.py results.csv results_ext.csv --out ..
+python make_figures.py results.csv results_ext.csv --out .. --cdcl cdcl_baseline.csv
 python summarize.py results.csv results_ext.csv --cdcl cdcl_baseline.csv
 
 # 4. correctness tests
