@@ -1,21 +1,10 @@
 """Width-w resolution closure (HW7 Q1a) and minimum-width search.
 
-Algorithm (HW7 pseudocode):
-  S <- all input clauses (of width <= w)
-  repeat: add every resolvent of two clauses in S whose width is <= w
-  answer YES (refutable at width w) iff the empty clause is ever derived.
+Run: python width_search.py --n 16 --ratio 4.26 --wmax 5 --instances 3
 
-Optimizations (preserve the YES/NO answer and the minimum width exactly):
-  - Eager subsumption: a resolvent is dropped if some clause already in S is
-    a subset of it; whenever a new clause is added, all its supersets in S
-    are removed. Replacing a clause by a subset in any derivation only
-    shrinks later resolvents, so completeness at every width is preserved.
-  - Semi-naive (worklist) evaluation: a pair of clauses is only examined
-    when the younger of the two is processed, not in every round.
-  - Tautological resolvents are skipped.
+Optimizations (keep YES/NO and w* exactly): eager subsumption, semi-naive
+worklist, skip tautological resolvents.
 
-Usage as script:
-  python width_search.py --n 16 --ratio 4.26 --wmax 5 --instances 3
 """
 
 import argparse
@@ -24,16 +13,19 @@ import time
 
 from cnf import random_ksat, resolve, width, is_tautology
 
+def _var_of_lit(li):
+    """1-based variable number of a literal index li = 2*(v-1) or +1."""
+    return li // 2 + 1
+
+def _opposite_lit(li):
+    """Flip the sign bit: +v <-> -v."""
+    return li ^ 1
 
 def _lit_indices(c):
     """Yield literal indices li = 2*(v-1) (+v) or 2*(v-1)+1 (-v) set in mask c."""
-    i = 0
-    while c:
-        if c & 1:
+    for i in range(c.bit_length()):
+        if (c >> i) & 1:
             yield i
-        c >>= 1
-        i += 1
-
 
 def width_w_closure(clauses, n, w, max_added=None):
     """Run the width-w closure. Returns dict:
@@ -57,7 +49,9 @@ def width_w_closure(clauses, n, w, max_added=None):
         for li in _lit_indices(c):
             H[li].discard(c)
 
-    def smallest_holders(r):
+    def smallest_bucket(r):
+        """Rarest literal bucket of r: any superset of r sits in every bucket of r's literals,
+        so scanning this is complete"""
         best = None
         for li in _lit_indices(r):
             h = H[li]
@@ -66,13 +60,15 @@ def width_w_closure(clauses, n, w, max_added=None):
         return best if best is not None else ()
 
     def is_subsumed(r):
-        for c in smallest_holders(r):
+        """r adds nothing if some clause in S is a subset of r"""
+        for c in smallest_bucket(r):
             if c & r == c:  # c subset of r
                 return True
         return False
 
     def subsume_existing(r):
-        for d in [d for d in smallest_holders(r) if r & d == r]:
+        """Remove clauses of S that are strict supersets of r."""
+        for d in [d for d in smallest_bucket(r) if r & d == r]:
             kill(d)
 
     added = 0
@@ -96,10 +92,9 @@ def width_w_closure(clauses, n, w, max_added=None):
         c = worklist.pop()
         steps += 1
         for li in _lit_indices(c):
-            v = li // 2 + 1
-            opp = H[li + 1] if li % 2 == 0 else H[li - 1]
+            opp = H[_opposite_lit(li)]
             for d in list(opp):
-                r = resolve(c, d, v)
+                r = resolve(c, d, _var_of_lit(li))
                 if is_tautology(r) or width(r) > w:
                     continue
                 if r in S or is_subsumed(r):
