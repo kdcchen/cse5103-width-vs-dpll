@@ -10,34 +10,37 @@ Masks are Python ints, so any n works; experiments currently go up to n = 36.
 import random
 
 def _even_mask(nbits):
-    """Bitmask selecting bit positions 0, 2, 4, ... below nbits.
-
-    Must be computed per call: a fixed 64-bit constant silently stops
-    detecting tautologies on variables above 32, and the experiments run at
-    n = 36. (4**k - 1) // 3 is binary 0101...01 with k ones.
-    """
+    """Bits 0,2,4,... up to n bits; per-call because a fixed 64-bit
+    constant misses tautologies above variable 32"""
     k = (nbits + 1) // 2 + 1
     return (4 ** k - 1) // 3
 
+def literal_lit(lit):
+    """+v -> 2(v-1)，   -v -> 2(v-1)+1"""
+    v = abs(lit)
+    sign = 0 if lit > 0 else 1
+    return 2 * (v - 1) + sign
 
 def mask_of_clause(lits):
-    """lits: iterable of signed ints in DIMACS convention (+v / -v)."""
+    """lits: iterable of signed ints in DIMACS convention"""
     m = 0
-    for l in lits:
-        v = abs(l)
-        m |= 1 << (2 * (v - 1) + (0 if l > 0 else 1))
+    for lit in lits:
+        m |= 1 << literal_lit(lit)
     return m
 
 
 def clause_of_mask(m):
     """Inverse of mask_of_clause: sorted list of signed ints."""
     out = []
-    i = 0
+    v = 1
     while m:
-        if m & 1:
-            out.append(i // 2 + 1 if i % 2 == 0 else -(i // 2 + 1))
-        m >>= 1
-        i += 1
+        p = m & 0b11
+        if p & 0b01:
+            out.append(v)
+        if p & 0b10:
+            out.append(-v)
+        m >>= 2
+        v += 1
     return out
 
 
@@ -54,11 +57,13 @@ def is_tautology(m):
 
 def resolve(c, d, v):
     """Resolvent of c (containing +v) and d (containing -v) on variable v."""
-    return (c | d) & ~((1 << (2 * (v - 1))) | (1 << (2 * (v - 1) + 1)))
+    base = 2 * (v - 1)
+    return (c | d) & ~(0b11 << base)
 
 
 def random_ksat(n, m, k=3, rng=None):
-    """Uniform random k-SAT: m distinct clauses, each k distinct variables, random signs."""
+    """Uniform random k-SAT: m distinct clauses, each k distinct variables, random signs.
+    random() not choice(): same seed draws differently, would change experiment data."""
     rng = rng or random.Random()
     clauses = set()
     while len(clauses) < m:
