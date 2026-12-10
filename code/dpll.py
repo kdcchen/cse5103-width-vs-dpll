@@ -1,57 +1,29 @@
 """Plain recursive DPLL: unit propagation (UP), fixed variable order,
-chronological backtracking -- i.e., MiniSat with clause learning, VSIDS
-and phase saving switched off.
+chronological backtracking (MiniSat with learning/VSIDS/phase saving off).
 
-Treelike refutation extraction (cf. HW6: a DPLL recursion tree yields a
-treelike refutation):
-  - A leaf returns an input clause falsified by the current assignment.
-    Because UP may have assigned some variables, the leaf clause is first
-    "purified": any literal -l where l was unit-propagated is resolved away
-    using the input clause that forced l (its reason). This terminates in a
-    clause over negations of DECISION literals only, falsified by the
-    decisions on the path. Purification steps are counted in the refutation
-    size and their intermediate widths in the refutation width.
-  - An internal node branching on v receives clauses C1 (v=true branch) and
-    C2 (v=false branch). If -v not in C1, C1 is already falsified by the
-    decisions above v, so it is passed up (the other subtree is not part of
-    the extracted proof, though the search still paid for it). Symmetric
-    for C2. Otherwise the node derives resolve(C1, C2, v).
-  - The root returns the empty clause.
+Treelike refutation extraction (HW6):
+  - Leaf: an input clause falsified by the current assignment, purified by
+    resolving away propagated literals with their reason clauses until only
+    decision negations remain. Purification steps count in ref_size/width.
+  - Internal node on v: resolve(C1, C2, v); a child clause not mentioning v
+    is passed up unchanged.
+  - Root: the empty clause.
 
-Reported:
-  nodes     : search-tree nodes (DPLL cost)
-  ref_size  : clauses in the extracted treelike refutation, with multiplicity
-  ref_width : maximum clause width occurring in the extracted refutation
+Reported: nodes (search cost), ref_size, ref_width.
 """
 
 import time
 
-from cnf import width
+from cnf import width, clause_of_mask, literal_lit, resolve
 
 
 class _Sat(Exception):
     pass
 
 
-def _li(lit):
-    """literal index: +v -> 2*(v-1), -v -> 2*(v-1)+1"""
-    v = abs(lit)
-    return 2 * (v - 1) + (0 if lit > 0 else 1)
-
-
-def _lits_of(c):
-    out = []
-    i = 0
-    while c:
-        if c & 1:
-            out.append(i // 2 + 1 if i % 2 == 0 else -(i // 2 + 1))
-        c >>= 1
-        i += 1
-    return out
-
-
-def _var_bits(v):
-    return (1 << (2 * (v - 1))) | (1 << (2 * (v - 1) + 1))
+def _has_lit(C, li):
+    """True iff literal index li is set in clause mask C."""
+    return (C >> li) & 1
 
 
 def dpll(clauses, n, time_limit=None, proof=False):
@@ -60,11 +32,11 @@ def dpll(clauses, n, time_limit=None, proof=False):
     (clause_mask, 'ax', None) or (clause_mask, 'res', (id1, id2, var)),
     whose last node is the empty clause -- a checkable treelike refutation."""
     t0 = time.perf_counter()
-    cls_lits = [_lits_of(c) for c in clauses]
-    occ = [[] for _ in range(2 * n)]
+    cls_lits = [clause_of_mask(c) for c in clauses]
+    clauses_by_lit = [[] for _ in range(2 * n)]
     for ci, lits in enumerate(cls_lits):
         for lit in lits:
-            occ[_li(lit)].append(ci)
+            clauses_by_lit[literal_lit(lit)].append(ci)
 
     ass = [0] * (n + 1)           # 0 unset, 1 true, -1 false
     reason = [None] * (n + 1)     # clause mask that unit-forced v (None=decision)
@@ -72,16 +44,16 @@ def dpll(clauses, n, time_limit=None, proof=False):
     stats = dict(nodes=0, decisions=0, conflicts=0, props=0, max_depth=0)
 
     def check_clause(ci):
-        un = None
+        unit_lit = None
         for l in cls_lits[ci]:
             a = ass[abs(l)]
             if a == 0:
-                if un is not None:
+                if unit_lit is not None:
                     return ("open",)
-                un = l
+                unit_lit = l
             elif (a == 1) == (l > 0):
                 return ("sat",)
-        return ("conflict",) if un is None else ("unit", un)
+        return ("conflict",) if unit_lit is None else ("unit", unit_lit)
 
     def set_lit(l, rsn):
         v = abs(l)
@@ -94,22 +66,22 @@ def dpll(clauses, n, time_limit=None, proof=False):
         """Returns falsified clause mask on conflict, else None."""
         if full_scan:
             for ci in range(len(cls_lits)):
-                st = check_clause(ci)
-                if st[0] == "conflict":
+                status = check_clause(ci)
+                if status[0] == "conflict":
                     stats["conflicts"] += 1
                     return clauses[ci]
-                if st[0] == "unit" and ass[abs(st[1])] == 0:
-                    set_lit(st[1], clauses[ci])
-                    queue.append(st[1])
+                if status[0] == "unit" and ass[abs(status[1])] == 0:
+                    set_lit(status[1], clauses[ci])
+                    queue.append(status[1])
         while queue:
             lit = queue.pop()
-            for ci in occ[_li(-lit)]:
-                st = check_clause(ci)
-                if st[0] == "conflict":
+            for ci in clauses_by_lit[literal_lit(-lit)]:
+                status = check_clause(ci)
+                if status[0] == "conflict":
                     stats["conflicts"] += 1
                     return clauses[ci]
-                if st[0] == "unit":
-                    l = st[1]
+                if status[0] == "unit":
+                    l = status[1]
                     if ass[abs(l)] == 0:
                         set_lit(l, clauses[ci])
                         queue.append(l)
@@ -138,7 +110,7 @@ def dpll(clauses, n, time_limit=None, proof=False):
         cid = emit_ax(C)
         while True:
             target = None
-            for l in _lits_of(C):
+            for l in clause_of_mask(C):
                 if reason[abs(l)] is not None:
                     target = l
                     break
@@ -146,7 +118,7 @@ def dpll(clauses, n, time_limit=None, proof=False):
                 return C, steps, wmax, cid
             v = abs(target)
             D = reason[v]                     # contains the opposite sign of v
-            C = (C | D) & ~_var_bits(v)
+            C = resolve(C, D, v)
             did = emit_ax(D)
             cid = emit_res(C, cid, did, v)
             steps += 1
@@ -186,11 +158,11 @@ def dpll(clauses, n, time_limit=None, proof=False):
             children.append(r)
         (C1, s1, w1, i1), (C2, s2, w2, i2) = children
         # C1 falsified under v=true: mentions v only as -v; C2 only as +v
-        if not (C1 >> (2 * (v - 1) + 1)) & 1:
+        if not _has_lit(C1, literal_lit(-v)):
             return C1, s1, w1, i1
-        if not (C2 >> (2 * (v - 1))) & 1:
+        if not _has_lit(C2, literal_lit(v)):
             return C2, s2, w2, i2
-        R = (C1 | C2) & ~_var_bits(v)
+        R = resolve(C1, C2, v)
         rid = emit_res(R, i1, i2, v)
         return R, s1 + s2 + 1, max(w1, w2, width(R)), rid
 
