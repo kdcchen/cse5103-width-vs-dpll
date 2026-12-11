@@ -1,19 +1,15 @@
-"""Formal experiment grid: plain DPLL vs width-bounded resolution search.
+"""Experiment grid: plain DPLL vs width-w closure on random 3-SAT.
 
-For each random 3-SAT instance we run plain DPLL first (fast SAT filter).
-On UNSAT instances we record DPLL search stats plus the extracted treelike
-refutation's size/width, then the width-w closure (HW7 Q1a) at increasing w
-to determine the exact minimum refutation width w* and the closure's cost.
+Per instance: DPLL decides SAT/UNSAT. On UNSAT we keep its search stats and
+the extracted refutation's size/width, then run the closure at increasing w
+to get the exact w* plus the closure's own cost. Rows flush to CSV as produced.
 
-Results are appended row-by-row to the output CSV (flushed per row).
-
-Examples:
-  python run_experiments.py                          # n=12..24 -> results.csv
-  python run_experiments.py --ns 28,32,36 --out results_ext.csv
-  python run_experiments.py --ns 24,32 --minisat --out results_ms.csv
+Run: python run_experiments.py --ns 12,16,20,24 --ratios 4.5,5.0,6.0
+     python run_experiments.py --ns 28,32,36 --out results_ext.csv
 """
 import argparse
 import csv
+import os
 import random
 import sys
 import time
@@ -26,7 +22,8 @@ TARGET = 60          # UNSAT instances per cell
 MAX_TRIES = 1000     # generation attempts per cell
 DPLL_LIMIT = 300     # seconds per instance
 MASTER_SEED = 20261031
-W_CAP = 300000       # abort w>=4 closures after this many added clauses
+W_CAP = 300000       # abort w>=4 closures past this many added clauses
+UNRESOLVED = -1      # w_star sentinel: no closure refuted at w <= wmax
 
 BASE_FIELDS = ["n", "ratio", "m", "inst",
                "nodes", "decisions", "conflicts", "props", "max_depth",
@@ -35,15 +32,19 @@ BASE_FIELDS = ["n", "ratio", "m", "inst",
 MS_FIELDS = ["ms_verdict", "ms_decisions", "ms_seconds"]
 
 
+def fmt_seconds(x):
+    return "%.4f" % x
+
+
 def find_min_width(f, n, wmax, cap):
     """Smallest w in [3, wmax] whose closure refutes; None if none.
 
-    w=3 is always run uncapped (it is cheap). Wider closures are capped: once
-    one aborts, every larger w only gets worse, so the instance is reported as
-    unresolved rather than burning minutes.
+    w=3 runs uncapped (cheap). Wider closures are capped: once one aborts,
+    every larger w only gets worse, so report the instance unresolved.
     """
     for w in range(3, wmax + 1):
-        s = width_w_closure(f, n, w, max_added=None if w == 3 else cap)
+        cap_for_w = None if w == 3 else cap
+        s = width_w_closure(f, n, w, max_added=cap_for_w)
         if s["refutable"]:
             s["w"] = w
             return s
@@ -52,11 +53,11 @@ def find_min_width(f, n, wmax, cap):
     return None
 
 
-def run_cell(n, ratio, writer, args, ms_exe):
+def run_cell(n, ratio, writer, wmax, w_cap, ms_exe):
     m = round(ratio * n)
     rng = random.Random(MASTER_SEED + n * 1000 + int(ratio * 100))
     got = tries = timeouts = 0
-    agg = dict(refw=0.0, refs=0, nodes=0, dt=0.0, ct=0.0)
+    total = dict(ref_width=0, ref_size=0, nodes=0, dpll_s=0.0, clo_s=0.0)
     t0 = time.perf_counter()
     while got < TARGET and tries < MAX_TRIES:
         f = random_ksat(n, m, 3, rng)
@@ -70,33 +71,33 @@ def run_cell(n, ratio, writer, args, ms_exe):
             continue
         got += 1
 
-        wres = find_min_width(f, n, args.wmax, args.w_cap)
-        w = wres["w"] if wres else -1     # -1 => not resolved at width <= wmax
-        row = dict(n=n, ratio=ratio, m=m, inst=tries,
+        wres = find_min_width(f, n, wmax, w_cap)
+        w_star = wres["w"] if wres else UNRESOLVED
+        row = dict(n=n, ratio=ratio, m=m, inst=tries,   # inst = attempt index
                    nodes=r["nodes"], decisions=r["decisions"],
                    conflicts=r["conflicts"], props=r["props"],
                    max_depth=r["max_depth"],
-                   dpll_seconds="%.4f" % r["seconds"],
+                   dpll_seconds=fmt_seconds(r["seconds"]),
                    ref_size=r["ref_size"], ref_width=r["ref_width"],
-                   w_star=w,
+                   w_star=w_star,
                    clo_size=wres["size"] if wres else "",
                    clo_added=wres["added"] if wres else "",
                    clo_steps=wres["steps"] if wres else "",
-                   clo_seconds="%.4f" % wres["seconds"] if wres else "")
+                   clo_seconds=fmt_seconds(wres["seconds"]) if wres else "")
 
         if ms_exe:
             from run_minisat import run_instance
-            verdict, secs, stats = run_instance(f, n, ms_exe, timeout=120)
+            verdict, secs, ms_stats = run_instance(f, n, ms_exe, timeout=120)
             row["ms_verdict"] = verdict
-            row["ms_decisions"] = stats.get("decisions", "")
-            row["ms_seconds"] = "%.4f" % secs
+            row["ms_decisions"] = ms_stats.get("decisions", "")
+            row["ms_seconds"] = fmt_seconds(secs)
 
         writer.writerow(row)
-        agg["refw"] += r["ref_width"]
-        agg["refs"] += r["ref_size"]
-        agg["nodes"] += r["nodes"]
-        agg["dt"] += r["seconds"]
-        agg["ct"] += wres["seconds"] if wres else 0.0
+        total["ref_width"] += r["ref_width"]
+        total["ref_size"] += r["ref_size"]
+        total["nodes"] += r["nodes"]
+        total["dpll_s"] += r["seconds"]
+        total["clo_s"] += wres["seconds"] if wres else 0.0
         if got % 20 == 0:
             print("  %d/%d UNSAT (tries=%d, %.0fs)"
                   % (got, TARGET, tries, time.perf_counter() - t0), flush=True)
@@ -105,8 +106,9 @@ def run_cell(n, ratio, writer, args, ms_exe):
               "avg refw=%.2f avg refs=%.0f avg nodes=%.0f "
               "avg dpll_s=%.4f avg clo_s=%.4f (%.0fs)"
               % (n, ratio, got, tries, timeouts,
-                 agg["refw"] / got, agg["refs"] / got, agg["nodes"] / got,
-                 agg["dt"] / got, agg["ct"] / got,
+                 total["ref_width"] / got, total["ref_size"] / got,
+                 total["nodes"] / got, total["dpll_s"] / got,
+                 total["clo_s"] / got,
                  time.perf_counter() - t0), flush=True)
     else:
         print("cell n=%d r=%g: 0 UNSAT / %d tries" % (n, ratio, tries),
@@ -130,7 +132,6 @@ def main():
     ms_exe = None
     if args.minisat:
         from run_minisat import default_exe
-        import os
         ms_exe = default_exe(stock=False)
         if not os.path.exists(ms_exe):
             sys.exit("binary not found: %s (run minisat/build.ps1)" % ms_exe)
@@ -141,7 +142,7 @@ def main():
         writer.writeheader()
         for n in ns:
             for ratio in ratios:
-                run_cell(n, ratio, writer, args, ms_exe)
+                run_cell(n, ratio, writer, args.wmax, args.w_cap, ms_exe)
                 fh.flush()
 
 

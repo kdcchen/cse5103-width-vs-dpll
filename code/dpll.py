@@ -6,7 +6,8 @@ Treelike refutation extraction (HW6):
     resolving away propagated literals with their reason clauses until only
     decision negations remain. Purification steps count in ref_size/width.
   - Internal node on v: resolve(C1, C2, v); a child clause not mentioning v
-    is passed up unchanged.
+    is passed up unchanged (its sibling subtree is not part of the proof,
+    though the search still paid for it).
   - Root: the empty clause.
 
 Reported: nodes (search cost), ref_size, ref_width.
