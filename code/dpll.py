@@ -2,9 +2,9 @@
 chronological backtracking (MiniSat with learning/VSIDS/phase saving off).
 
 Treelike refutation extraction (HW6):
-  - Leaf: an input clause falsified by the current assignment, purified by
-    resolving away propagated literals with their reason clauses until only
-    decision negations remain. Purification steps count in ref_size/width.
+  - Leaf: an input clause falsified by the current assignment, with
+    propagated literals resolved away against their reason clauses until only
+    decision negations remain. These resolution steps count in ref_size/width.
   - Internal node on v: resolve(C1, C2, v); a child clause not mentioning v
     is passed up unchanged (its sibling subtree is not part of the proof,
     though the search still paid for it).
@@ -102,7 +102,7 @@ def dpll(clauses, n, time_limit=None, proof=False):
             return len(nodes) - 1
         return None
 
-    def purify(C):
+    def remove_propagated(C):
         """Resolve away negations of propagated literals using their reasons.
         Returns (clause over decision negations, #resolution steps, max width,
         proof node id)."""
@@ -139,7 +139,7 @@ def dpll(clauses, n, time_limit=None, proof=False):
             raise TimeoutError
         conflict = propagate(queue, full_scan)
         if conflict is not None:
-            C, k, wmax, cid = purify(conflict)
+            C, k, wmax, cid = remove_propagated(conflict)
             return C, 2 * k + 1, wmax, cid     # k reasons + leaf + k steps
         v = 0
         for x in range(1, n + 1):
